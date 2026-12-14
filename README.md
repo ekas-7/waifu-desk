@@ -12,12 +12,18 @@ Voice and typed chat, a Kokoro voice, reminders, opening apps, Spotify, reading 
 mention it, files dropped on her, web search, and Claude's tools behind Allow/Deny cards.
 Say "Annie" and what you need: her name is recognised on the Mac, and no audio is sent anywhere.
 Safe actions such as opening apps, YouTube and Spotify run without asking. Other actions show a card you can
-answer by voice or click. Deleting, sending and similar commands always need a click.
+answer by voice ("yes", "no" or "always") or click. Deleting, sending and similar commands always need a click.
 
 Her base model is Haiku, with Sonnet for continued sessions and "think hard" questions. Say "switch your base
 model to Opus" (or Sonnet, Haiku, Haiku only), or use Model in her right-click menu.
 
-Change her voice with the `ANNIE_VOICE` default in `desktop/voice.py`, such as `af_bella` or `bf_emma`.
+After she asks a question by voice, answer without saying her name. Tap her while she talks to interrupt.
+
+Say "remember that..." or "forget..." for long-term memory, and "open your settings" for the window with her
+memory, current chat, permissions, model and voice. Memories are kept in `~/.claude/annie-desktop/memory.json`
+on the Mac and sent to Claude with each chat.
+
+Change her voice in that window, or with the `ANNIE_VOICE` default in `desktop/voice.py`, such as `af_bella` or `bf_emma`.
 
 ## Install
 
