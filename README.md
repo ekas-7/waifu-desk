@@ -14,6 +14,9 @@ Say "Annie" and what you need: her name is recognised on the Mac, and no audio i
 Safe actions such as opening apps, YouTube and Spotify run without asking. Other actions show a card you can
 answer by voice or click. Deleting, sending and similar commands always need a click.
 
+Her base model is Haiku, with Sonnet for continued sessions and "think hard" questions. Say "switch your base
+model to Opus" (or Sonnet, Haiku, Haiku only), or use Model in her right-click menu.
+
 Change her voice with the `ANNIE_VOICE` default in `desktop/voice.py`, such as `af_bella` or `bf_emma`.
 
 ## Install
