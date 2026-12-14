@@ -54,7 +54,7 @@ Use the same outfit and accessories in all 14 cells. Do not mirror any pose. No 
 ## Check the picture first
 
 - 14 figures, 2 across and 7 down, in the order above.
-- Clear gaps between rows. The script stops if it cannot find 7 of them.
+- Clear gaps between rows. The script stops if it cannot find 7 rows.
 - The outfit and accessories match in every cell.
 - Frames A and B of a row look like the same drawing.
 
@@ -63,17 +63,21 @@ ignore the exact pixel size. That is fine as long as the layout is 2 x 7; a bigg
 
 ## Cut it into frames
 
-Needs [uv](https://docs.astral.sh/uv/). The name becomes the label in the app, so `red-kimono` shows as "Red Kimono".
+Needs [uv](https://docs.astral.sh/uv/). Name it `character/outfit`. The names become the labels in the app, so
+`red-kimono` shows as "Red Kimono".
 
 ```bash
-uv run tools/cut_sheet.py my-sheet.png red-kimono
+uv run tools/cut_sheet.py my-sheet.png hinata/red-kimono
 ```
 
-This writes 14 files to `~/.claude/waifu-sprites/outfits/red-kimono/` and a `preview.png` beside them to look over.
-Then choose it in Annie's Settings tab, in her right-click menu under Outfit, or say "Annie, wear the red kimono".
+This writes 14 files to `~/.claude/waifu-sprites/characters/hinata/red-kimono/` and a `preview.png` beside them to
+look over. A name with no slash is an outfit for Annie, saved in `~/.claude/waifu-sprites/outfits/`.
 
-A different character appears in the same Outfit list. Only the pictures change: the name, voice and wake word
-are still Annie's.
+In Annie's Settings tab, pick the character and then the outfit. Both are also in her right-click menu, and by voice:
+"Annie, switch to Hinata", "Annie, wear the red kimono". A character's first outfit is their default, and each one
+remembers what they last wore.
+
+Only the pictures change. The name, voice and wake word are still Annie's.
 
 ## Sharing
 

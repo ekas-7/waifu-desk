@@ -31,25 +31,37 @@ def with_transparency(image):
 
 
 def find_rows(solid):
-    """The 7 bands of artwork. Small gaps, such as above a floating z, stay inside one band."""
-    height = solid.shape[0]
-    edges = np.flatnonzero(np.diff(np.r_[0, (solid.sum(axis=1) > 2).astype(int), 0])).reshape(-1, 2)
-    rows = []
-    for top, bottom in edges.tolist():
-        if rows and top - rows[-1][1] < height * 0.0035:
-            rows[-1][1] = bottom
-        else:
-            rows.append([top, bottom])
-    return [r for r in rows if r[1] - r[0] > height / 20]
+    """The 7 bands of artwork, split at the emptiest line near each seventh of the sheet."""
+    ink = solid.sum(axis=1)
+    inked = np.flatnonzero(ink > 2)
+    if not len(inked):
+        return []
+    top, bottom = int(inked[0]), int(inked[-1]) + 1
+    step = (bottom - top) / 7
+    cuts = [top]
+    for n in range(1, 7):
+        low = int(top + step * (n - 0.3))
+        empty = np.flatnonzero(ink[low:int(top + step * (n + 0.3))] <= 2) + low
+        if not len(empty):
+            return []
+        # The widest gap is the one between rows; a thinner one may sit above a floating z.
+        runs = np.split(empty, np.flatnonzero(np.diff(empty) > 1) + 1)
+        widest = max(runs, key=len)
+        cuts.append(int(widest[len(widest) // 2]))
+    cuts.append(bottom)
+    return list(zip(cuts, cuts[1:]))
 
 
 def main():
     if len(sys.argv) not in (3, 4):
         sys.exit("Usage: uv run tools/cut_sheet.py SHEET NAME [OUTPUT_FOLDER]")
-    name = re.sub(r"[^a-z0-9]+", "-", sys.argv[2].lower()).strip("-")
-    if not name or name == "jacket":
-        sys.exit("Pick another name, using letters or numbers.")
-    out = Path(sys.argv[3]) if len(sys.argv) == 4 else Path.home() / ".claude/waifu-sprites/outfits" / name
+    # "red-kimono" is an outfit for Annie; "hinata/kimono" is one for Hinata.
+    parts = [re.sub(r"[^a-z0-9]+", "-", p.lower()).strip("-") for p in sys.argv[2].split("/")]
+    if not 1 <= len(parts) <= 2 or not all(parts) or parts in (["jacket"], ["annie", "jacket"]):
+        sys.exit("Use a name such as red-kimono, or character/outfit such as hinata/kimono.")
+    sprites = Path.home() / ".claude/waifu-sprites"
+    folder = sprites / "outfits" / parts[-1] if parts[0] == "annie" or len(parts) == 1 else sprites / "characters" / parts[0] / parts[1]
+    out = Path(sys.argv[3]) if len(sys.argv) == 4 else folder
     if out.exists() and any(out.iterdir()):
         sys.exit(f"{out} already has files in it. Pick another name, or move that folder away first.")
 
@@ -57,15 +69,20 @@ def main():
     image, solid = Image.fromarray(pixels), pixels[..., 3] > 60
     rows = find_rows(solid)
     if len(rows) != 7:
-        sys.exit(f"Found {len(rows)} rows instead of 7. The sheet needs 7 rows with clear gaps between them.")
+        sys.exit("Could not find 7 rows. The sheet needs 7 rows with an empty gap between them.")
 
     cells = []
     width = solid.shape[1]
     for top, bottom in rows:
-        # The emptiest column near the middle separates frame A from frame B.
+        # The widest gap near the middle separates frame A from frame B; thinner ones may sit beside a floating z.
         ink = ndimage.uniform_filter1d(solid[top:bottom].sum(axis=0).astype(float), 5)
         low, high = int(width * 0.38), int(width * 0.62)
-        middle = low + int(np.argmin(ink[low:high]))
+        empty = np.flatnonzero(ink[low:high] < 1)
+        if len(empty):
+            widest = max(np.split(empty, np.flatnonzero(np.diff(empty) > 1) + 1), key=len)
+            middle = low + int(widest[len(widest) // 2])
+        else:
+            middle = low + int(np.argmin(ink[low:high]))
         for left, right in ((0, middle), (middle, width)):
             art = solid[top:bottom, left:right]
             if not art.any():

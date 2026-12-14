@@ -1140,25 +1140,35 @@ struct DeskView: View {
         if on { app.always = Array(Set(app.always + [grant])).sorted() } else { app.revoke(grant) }
     }
 
+    func tiles(_ looks: [Look], name: @escaping (Look) -> String, picked: @escaping (Look) -> Bool) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(looks, id: \.self) { l in
+                    Button { desk.act { app.look = l } } label: {
+                        VStack(spacing: 6) {
+                            if let art = NSImage(contentsOfFile: l.folder + "/idle-1.webp") {
+                                Image(nsImage: art).resizable().scaledToFit().frame(width: 84, height: 96)
+                            }
+                            Text(titled(name(l)))
+                        }
+                        .padding(10)
+                        .background(Color(nsColor: paper), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(picked(l) ? accent : .clear, lineWidth: 2))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }.padding(1)
+        }
+    }
+
     var settings: some View {
         Form {
-            Section("Outfit") {
-                HStack(spacing: 14) {
-                    ForEach(outfits(), id: \.self) { name in
-                        Button { desk.act { app.outfit = name } } label: {
-                            VStack(spacing: 6) {
-                                if let art = NSImage(contentsOfFile: outfitFolder(name) + "/idle-1.webp") {
-                                    Image(nsImage: art).resizable().scaledToFit().frame(width: 92, height: 105)
-                                }
-                                Text(name.replacingOccurrences(of: "-", with: " ").capitalized)
-                            }
-                            .padding(10)
-                            .background(Color(nsColor: paper), in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(app.outfit == name ? accent : .clear, lineWidth: 2))
-                            .contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                    }
-                }
+            let looks = allLooks(), now = app.look
+            Section("Character") {
+                tiles(characters(looks).compactMap { app.worn($0) }, name: { $0.who }, picked: { $0.who == now.who })
+            }
+            Section("\(titled(now.who))\u{2019}s outfit") {
+                tiles(looks.filter { $0.who == now.who }, name: { $0.outfit }, picked: { $0 == now })
             }
             Picker("Base model", selection: desk.bind({ app.model }, { app.model = $0 })) {
                 Text("Haiku, with Sonnet for harder work").tag("haiku")
@@ -1176,26 +1186,45 @@ struct DeskView: View {
     }
 }
 
-/// Outfits: the first set of frames, plus any folder in waifu-sprites/outfits with the same file names.
-let spriteFolder = home + "/.claude/waifu-sprites"
-func outfits() -> [String] {
-    let extra = ((try? FileManager.default.contentsOfDirectory(atPath: spriteFolder + "/outfits")) ?? [])
-        .filter { FileManager.default.fileExists(atPath: spriteFolder + "/outfits/\($0)/idle-1.webp") }
-    return ["jacket"] + extra.sorted()
+/// A character and one of their outfits. Annie's are the first frames plus waifu-sprites/outfits;
+/// everyone else's are in waifu-sprites/characters/<name>/<outfit>, oldest first, which is their default.
+struct Look: Hashable {
+    let who: String, outfit: String
+    var key: String { who + "/" + outfit }
+    var folder: String {
+        if who != "annie" { return spriteFolder + "/characters/\(who)/\(outfit)" }
+        return outfit == "jacket" ? spriteFolder : spriteFolder + "/outfits/" + outfit
+    }
 }
-func outfitFolder(_ name: String) -> String { name == "jacket" ? spriteFolder : spriteFolder + "/outfits/" + name }
-/// "wear the dress", "switch to your jacket outfit". "Change your outfit" gives the next one.
-func outfitWanted(_ said: String, now: String) -> String? {
+let spriteFolder = home + "/.claude/waifu-sprites"
+func titled(_ name: String) -> String { name.replacingOccurrences(of: "-", with: " ").capitalized }
+func allLooks() -> [Look] {
+    func sets(_ dir: String) -> [String] {
+        func born(_ n: String) -> Date { ((try? FileManager.default.attributesOfItem(atPath: dir + "/" + n))?[.creationDate] as? Date) ?? .distantPast }
+        return ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted()
+            .filter { FileManager.default.fileExists(atPath: "\(dir)/\($0)/idle-1.webp") }.map { ($0, born($0)) }.sorted { $0.1 < $1.1 }.map { $0.0 }
+    }
+    let others = ((try? FileManager.default.contentsOfDirectory(atPath: spriteFolder + "/characters")) ?? []).filter { !$0.hasPrefix(".") && $0 != "annie" }.sorted()
+    return (["jacket"] + sets(spriteFolder + "/outfits")).map { Look(who: "annie", outfit: $0) }
+        + others.flatMap { who in sets(spriteFolder + "/characters/" + who).map { Look(who: who, outfit: $0) } }
+}
+func characters(_ looks: [Look]) -> [String] { looks.reduce(into: []) { if !$0.contains($1.who) { $0.append($1.who) } } }
+
+/// "switch to Hinata", "wear the dress". "Change your outfit" and "change character" give the next one.
+func lookWanted(_ said: String, now: Look, worn: (String) -> Look?) -> Look? {
     let t = said.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
-    let start = "^(?:can you |could you |please |now )*(?:wear|put on|change|switch|go back to|use)(?: back)?(?: in)?(?:to)?"
-    let all = outfits()
-    for name in all {
+    let start = "^(?:can you |could you |please |now )*(?:wear|put on|change|switch|go back to|use|become|be)(?: back)?(?: in)?(?:to)?"
+    let thing = "(?:outfit|clothes|skin|look|character)", looks = allLooks()
+    func asks(_ name: String) -> Bool {
         let plain = NSRegularExpression.escapedPattern(for: name.lowercased().replacingOccurrences(of: "-", with: " "))
-        if t.range(of: start + "(?: (?:your|the|a))?(?: (?:outfit|clothes|skin|look))?(?: (?:in)?to)?(?: (?:your|the|a))? \(plain)(?: (?:outfit|skin|look))?(?: please)?$", options: .regularExpression) != nil { return name }
+        return t.range(of: start + "(?: (?:your|the|a))?(?: \(thing))?(?: (?:in)?to)?(?: (?:your|the|a))? \(plain)(?: \(thing))?(?: please)?$", options: .regularExpression) != nil
     }
-    if all.count > 1, t.range(of: start + "(?: (?:your|the))? (?:outfit|clothes|skin|look)(?: please)?$", options: .regularExpression) != nil {
-        return all[((all.firstIndex(of: now) ?? 0) + 1) % all.count]
-    }
+    func next<T: Equatable>(_ list: [T], _ current: T) -> T? { list.count < 2 ? nil : list[((list.firstIndex(of: current) ?? 0) + 1) % list.count] }
+    if let who = characters(looks).first(where: asks) { return worn(who) }
+    // This character's own clothes come before someone else's.
+    for l in looks.filter({ $0.who == now.who }) + looks where asks(l.outfit) || asks(l.who + " " + l.outfit) || asks(l.who + "'s " + l.outfit) { return l }
+    if t.range(of: start + "(?: (?:your|the))? character(?: please)?$", options: .regularExpression) != nil { return next(characters(looks), now.who).flatMap(worn) }
+    if t.range(of: start + "(?: (?:your|the))? (?:outfit|clothes|skin|look)(?: please)?$", options: .regularExpression) != nil { return next(looks.filter { $0.who == now.who }, now) }
     return nil
 }
 
@@ -1401,18 +1430,34 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
     }
 
     let wardrobe = NSMenu()
-    var outfit: String {
-        get { UserDefaults.standard.string(forKey: "outfit") ?? "jacket" }
-        set { UserDefaults.standard.set(newValue, forKey: "outfit"); loadFrames() }
+    /// What she looks like now. A look whose folder is gone falls back to the first one.
+    var look: Look {
+        get {
+            let saved = UserDefaults.standard.string(forKey: "look") ?? "annie/jacket", looks = allLooks()
+            return looks.first { $0.key == saved } ?? looks[0]
+        }
+        set {
+            UserDefaults.standard.set(newValue.key, forKey: "look")
+            UserDefaults.standard.set(newValue.key, forKey: "look." + newValue.who)
+            loadFrames()
+        }
+    }
+    /// The outfit a character last wore, else their default.
+    func worn(_ who: String) -> Look? {
+        let theirs = allLooks().filter { $0.who == who }, last = UserDefaults.standard.string(forKey: "look." + who)
+        return theirs.first { $0.key == last } ?? theirs.first
     }
     func loadFrames() {
-        // An outfit whose folder is gone falls back to the first one.
-        let folder = outfitFolder(outfits().contains(outfit) ? outfit : "jacket")
+        let folder = look.folder
         for m in ["idle", "thinking", "working", "happy", "worried", "sleepy", "patted"] {
             frames[m] = [1, 2].compactMap { NSImage(contentsOfFile: "\(folder)/\(m)-\($0).webp") }
         }
     }
-    @objc func pickOutfit(_ item: NSMenuItem) { outfit = item.representedObject as? String ?? "jacket"; desk.objectWillChange.send() }
+    @objc func pickLook(_ item: NSMenuItem) {
+        guard let key = item.representedObject as? String, let l = allLooks().first(where: { $0.key == key }) else { return }
+        look = l
+        desk.objectWillChange.send()
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         restoreChat()
@@ -1446,7 +1491,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
         sessions.delegate = self
         models.delegate = self
         wardrobe.delegate = self
-        menu.addItem(withTitle: "Outfit", action: nil, keyEquivalent: "").submenu = wardrobe
+        menu.addItem(withTitle: "Character and outfit", action: nil, keyEquivalent: "").submenu = wardrobe
         menu.addItem(withTitle: "Model", action: nil, keyEquivalent: "").submenu = models
         menu.addItem(withTitle: "Continue a session", action: nil, keyEquivalent: "").submenu = sessions
         menu.addItem(withTitle: "Stop what she's doing", action: #selector(stopRun), keyEquivalent: "")
@@ -1748,11 +1793,15 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if menu === wardrobe {
-            for name in outfits() {
-                let item = menu.addItem(withTitle: name.replacingOccurrences(of: "-", with: " ").capitalized, action: #selector(pickOutfit), keyEquivalent: "")
-                item.target = self
-                item.representedObject = name
-                item.state = outfit == name ? .on : .off
+            let looks = allLooks(), now = look
+            for who in characters(looks) {
+                menu.addItem(NSMenuItem.sectionHeader(title: titled(who)))
+                for l in looks where l.who == who {
+                    let item = menu.addItem(withTitle: titled(l.outfit), action: #selector(pickLook), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = l.key
+                    item.state = l == now ? .on : .off
+                }
             }
             return
         }
@@ -2174,8 +2223,8 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
             if !chat.isVisible { show(reply, for: 4) }
             return
         }
-        if let name = outfitWanted(text, now: outfit) {
-            outfit = name
+        if let l = lookWanted(text, now: look, worn: worn) {
+            look = l
             desk.objectWillChange.send()
             tellUser(text, "How do I look?")
             return
