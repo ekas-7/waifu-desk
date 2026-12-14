@@ -17,8 +17,13 @@ for f in ../sprites/*.webp; do
   [ -e "$HOME/.claude/waifu-sprites/$(basename "$f")" ] || cp "$f" "$HOME/.claude/waifu-sprites/"
 done
 for d in ../sprites/outfits/*/; do
+  [ -d "$d" ] || continue
   o="$HOME/.claude/waifu-sprites/outfits/$(basename "$d")"
   [ -e "$o" ] || { mkdir -p "$o"; cp "$d"*.webp "$o/"; }
+done
+for f in ../sprites/characters/*/sounds-like.txt; do
+  o="$HOME/.claude/waifu-sprites/characters/$(basename "$(dirname "$f")")"
+  [ -e "$o/sounds-like.txt" ] || { [ -f "$f" ] && mkdir -p "$o" && cp "$f" "$o/"; }
 done
 for d in ../sprites/characters/*/*/; do
   o="$HOME/.claude/waifu-sprites/characters/$(basename "$(dirname "$d")")/$(basename "$d")"

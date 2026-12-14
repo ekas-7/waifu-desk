@@ -4,8 +4,7 @@ A personal desktop and Claude Code companion for macOS.
 
 - `mod/`: Claude Code mod that shows her in a pane.
 - `desktop/`: floating app with voice chat, Allow/Deny cards, Spotify commands and session picking.
-- `sprites/`: the frames and sprite sheets, with more outfits in `sprites/outfits/` and other characters in
-  `sprites/characters/`.
+- `sprites/`: the frames and sprite sheets, with other characters in `sprites/characters/`.
 - `docs/SPRITE_SHEET.md`: the prompt for drawing a new character or outfit, and how to add it.
 - `tools/cut_sheet.py`: cuts a sheet into frames.
 
@@ -36,7 +35,10 @@ are saved as `~/.claude/annie-desktop/skills/<name>/SKILL.md`. Skills in `~/.cla
 off until switched on. Only names and descriptions are sent with each chat, and the steps load when one is used.
 
 Pick a character and then an outfit in the Settings tab, in her right-click menu, or by saying "switch to Hinata"
-or "wear the dress".
+or "change your outfit".
+
+She goes by the character's name: pick Hinata and you say "Hinata" to wake her. "Annie" always works too. If your
+Mac keeps mishearing a name, add the spellings it hears, one a line, to `sounds-like.txt` in that character's folder.
 
 Change her voice in that window, or with the `ANNIE_VOICE` default in `desktop/voice.py`, such as `af_bella` or `bf_emma`.
 
