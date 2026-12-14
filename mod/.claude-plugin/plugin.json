@@ -1,0 +1,1 @@
+{ "name": "annie", "version": "0.1.0", "description": "Annie, an anime companion who lives in a pane and reacts to what Claude is doing", "types": "./types/index.d.ts" }
