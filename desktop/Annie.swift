@@ -268,7 +268,9 @@ final class Mic: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
         output.setSampleBufferDelegate(self, queue: work)
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
-        req.contextualStrings = [herName, "Hey " + herName, "Annie", "Opus", "Sonnet", "Haiku", "base model"]
+        // Every character is named here, so that asking for another one is heard properly.
+        let others = characters(allLooks()).map { titled($0) }.filter { $0 != herName }
+        req.contextualStrings = [herName, "Hey " + herName, "Annie", "Opus", "Sonnet", "Haiku", "base model"] + others + others.map { "switch to " + $0 }
         if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
         session = capture
         work.async {
@@ -761,7 +763,16 @@ func doing(_ tool: String) -> String {
 }
 
 /// The words after her name, or nil when it was not said.
+/// "switch to Shinobu" is meant for her even when the name in front of it is misheard, and in
+/// "switch to Annie" the name is who she should become, not who is being spoken to.
+func switchPhrase(_ said: String) -> String? {
+    guard let r = said.range(of: "\\b(switch|change)( back)? to [\\p{L}]+", options: [.regularExpression, .caseInsensitive]),
+          let who = said[r].split(separator: " ").last,
+          namedCharacter(String(who), among: characters(allLooks())) != nil else { return nil }
+    return String(said[r.lowerBound...])
+}
 func afterName(_ said: String) -> String? {
+    if let command = switchPhrase(said) { return command }
     let pattern = "\\b(?:(?:hey|hi|ok|okay) (?:any|anne|ann|honey)|\(nameWords()))\\b[,.!?]*\\s*"
     guard let r = said.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
     return String(said[r.upperBound...])
@@ -1229,6 +1240,23 @@ func allLooks() -> [Look] {
 func characters(_ looks: [Look]) -> [String] { looks.reduce(into: []) { if !$0.contains($1.who) { $0.append($1.who) } } }
 
 /// "switch to Hinata", "wear the dress". "Change your outfit" and "change character" give the next one.
+/// The character a spoken word means. Speech recognition often spells a name its own way, such as
+/// "Shinnobu", so doubled letters, the spellings in sounds-like.txt and one wrong letter in a long name all count.
+func namedCharacter(_ said: String, among: [String]) -> String? {
+    func plain(_ s: String) -> [Character] { s.lowercased().filter { $0.isLetter }.reduce(into: []) { if $0.last != $1 { $0.append($1) } } }
+    func oneOff(_ a: [Character], _ b: [Character]) -> Bool {
+        let head = zip(a, b).prefix { $0.0 == $0.1 }.count
+        let tail = zip(a.dropFirst(head).reversed(), b.dropFirst(head).reversed()).prefix { $0.0 == $0.1 }.count
+        return max(a.count, b.count) - head - tail <= 1
+    }
+    let word = plain(said)
+    for who in among {
+        let file = (try? String(contentsOfFile: spriteFolder + "/characters/\(who)/sounds-like.txt", encoding: .utf8)) ?? ""
+        let spellings = [who] + file.components(separatedBy: .newlines).map { $0.hasPrefix("hey ") ? String($0.dropFirst(4)) : $0 }
+        if spellings.contains(where: { !$0.isEmpty && plain($0) == word }) { return who }
+    }
+    return among.first { plain($0).count >= 5 && oneOff(plain($0), word) }
+}
 func lookWanted(_ said: String, now: Look, worn: (String) -> Look?) -> Look? {
     let t = said.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
     let start = "^(?:can you |could you |please |now )*(?:wear|put on|change|switch|go back to|use|become|be)(?: back)?(?: in)?(?:to)?"
@@ -1243,6 +1271,10 @@ func lookWanted(_ said: String, now: Look, worn: (String) -> Look?) -> Look? {
     for l in looks.filter({ $0.who == now.who }) + looks where asks(l.outfit) || asks(l.who + " " + l.outfit) || asks(l.who + "'s " + l.outfit) { return l }
     if t.range(of: start + "(?: (?:your|the))? character(?: please)?$", options: .regularExpression) != nil { return next(characters(looks), now.who).flatMap(worn) }
     if t.range(of: start + "(?: (?:your|the))? (?:outfit|clothes|skin|look)(?: please)?$", options: .regularExpression) != nil { return next(looks.filter { $0.who == now.who }, now) }
+    if let r = t.range(of: start + "(?: (?:your|the|a))?(?: character)?(?: (?:in)?to)? ", options: .regularExpression) {
+        let rest = String(t[r.upperBound...]).replacingOccurrences(of: " please", with: "")
+        if rest.split(separator: " ").count <= 2, let who = namedCharacter(rest, among: characters(looks)) { return worn(who) }
+    }
     return nil
 }
 
