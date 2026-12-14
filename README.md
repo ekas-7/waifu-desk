@@ -28,6 +28,10 @@ Always allow. Those run as named tools served by the app itself (`Annie --tools-
 reminders, calendar and notes does not ask, and what she reads goes to Claude. The command line can reach some
 things whose own switch is off, so switch it off too for a strict limit.
 
+Skills are instructions for a kind of task. Say "make a skill called..." or use New skill in the Skills tab; they
+are saved as `~/.claude/annie-desktop/skills/<name>/SKILL.md`. Skills in `~/.claude/skills` are listed too and stay
+off until switched on. Only names and descriptions are sent with each chat, and the steps load when one is used.
+
 Change her voice in that window, or with the `ANNIE_VOICE` default in `desktop/voice.py`, such as `af_bella` or `bf_emma`.
 
 ## Install

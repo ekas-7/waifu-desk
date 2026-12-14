@@ -463,6 +463,56 @@ var toolsOff: Set<String> {
 }
 func isOn(_ id: String) -> Bool { !toolsOff.contains(id) }
 
+// MARK: Skills
+
+/// A SKILL.md the user wrote for her, or one from ~/.claude/skills they turned on for her.
+struct Skill {
+    let name: String, when: String, steps: String, folder: String, own: Bool
+    var key: String { (own ? "own:" : "claude:") + name }
+}
+let ownSkills = base + "/skills", claudeSkills = home + "/.claude/skills"
+func readSkill(_ folder: String, own: Bool) -> Skill? {
+    guard let text = try? String(contentsOfFile: folder + "/SKILL.md", encoding: .utf8) else { return nil }
+    let name = (folder as NSString).lastPathComponent
+    var when = "", steps = text
+    let lines = text.components(separatedBy: "\n")
+    if lines.first?.trimmingCharacters(in: .whitespaces) == "---", let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
+        steps = lines[(end + 1)...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let at = lines[..<end].firstIndex(where: { $0.hasPrefix("description:") }) {
+            when = lines[at].dropFirst(12).trimmingCharacters(in: .whitespaces)
+            if ["", ">", ">-", "|", "|-"].contains(when) {
+                when = lines[(at + 1)..<end].prefix { $0.hasPrefix(" ") }.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+            } else if when.hasPrefix("\""), let plain = try? JSONDecoder().decode(String.self, from: Data(when.utf8)) { when = plain }
+        }
+    }
+    return Skill(name: name, when: when, steps: steps, folder: folder, own: own)
+}
+func allSkills() -> [Skill] {
+    [(ownSkills, true), (claudeSkills, false)].flatMap { dir, own in
+        ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted().compactMap { $0.hasPrefix(".") ? nil : readSkill(dir + "/" + $0, own: own) }
+    }
+}
+/// Her own skills are on unless turned off; Claude's are off unless turned on.
+func skillOn(_ s: Skill) -> Bool {
+    (UserDefaults.standard.stringArray(forKey: s.own ? "skillsOff" : "skillsOn") ?? []).contains(s.key) != s.own
+}
+func setSkill(_ s: Skill, _ on: Bool) {
+    let list = s.own ? "skillsOff" : "skillsOn"
+    var keys = Set(UserDefaults.standard.stringArray(forKey: list) ?? [])
+    if on != s.own { keys.insert(s.key) } else { keys.remove(s.key) }
+    UserDefaults.standard.set(keys.sorted(), forKey: list)
+}
+/// "Morning Brief!" becomes "morning-brief".
+func skillName(_ text: String) -> String {
+    String(text.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-").prefix(50))
+}
+func writeSkill(_ name: String, when: String, steps: String) throws {
+    let folder = ownSkills + "/" + name
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    let line = when.components(separatedBy: .newlines).joined(separator: " ").replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    try "---\nname: \(name)\ndescription: \"\(line)\"\n---\n\n\(steps)\n".write(toFile: folder + "/SKILL.md", atomically: true, encoding: .utf8)
+}
+
 /// Tools Annie provides herself, so a request is "add_reminder" and not a script.
 let ownPrefix = "mcp__annie__"
 struct OwnTool { let name: String, kit: String, about: String, fields: [(name: String, about: String, needed: Bool)], changes: Bool }
@@ -476,6 +526,8 @@ let ownTools: [OwnTool] = [
     OwnTool(name: "add_event", kit: "calendar", about: "Add an event to the default calendar. It cannot invite people.", fields: [("title", "Event title", true), ("start", "Local time as 2026-01-31T18:00", true), ("end", "Local time. Defaults to an hour after the start", false), ("place", "Location", false)], changes: true),
     OwnTool(name: "find_notes", kit: "notes", about: "Search the Notes app. Returns up to 5 matching notes with their text.", fields: [("words", "Text to look for", true)], changes: false),
     OwnTool(name: "add_note", kit: "notes", about: "Add a note to the Notes app.", fields: [("title", "Note title", true), ("text", "Note text", true)], changes: true),
+    OwnTool(name: "use_skill", kit: "skills", about: "Load one of the user's skills, then follow its steps. Call it first whenever a request matches one.", fields: [("name", "Skill name", true)], changes: false),
+    OwnTool(name: "save_skill", kit: "skills", about: "Save a new reusable skill, only when the user asks for one. The user checks the full text first.", fields: [("name", "Short name", true), ("when", "When to use it, in one sentence", true), ("steps", "The instructions to follow each time", true)], changes: true),
 ]
 func ownTool(_ tool: String) -> OwnTool? {
     tool.hasPrefix(ownPrefix) ? ownTools.first { $0.name == String(tool.dropFirst(ownPrefix.count)) } : nil
@@ -502,9 +554,13 @@ func spelled(_ d: Date, allDay: Bool = false) -> String {
 enum ToolServer {
     struct Trouble: Error { let text: String }
     static let store = EKEventStore()
+    static var usable: [Skill] = []
 
     static func run(_ kinds: Set<String>) -> Never {
-        let offered = ownTools.filter { kinds.contains($0.kit) }
+        // Chosen by the app when it starts this process.
+        let skills = allSkills().filter { s in CommandLine.arguments.firstIndex(of: "--skills").map { CommandLine.arguments[($0 + 1)...].contains(s.key) } ?? false }
+        usable = skills
+        let offered = ownTools.filter { kinds.contains($0.kit) && ($0.name != "use_skill" || !skills.isEmpty) }
         while let line = readLine() {
             guard let m = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let id = m["id"] else { continue }
             let params = m["params"] as? [String: Any] ?? [:]
@@ -518,7 +574,8 @@ enum ToolServer {
                     var fields: [String: Any] = [:]
                     for f in t.fields { fields[f.name] = ["type": "string", "description": f.about] }
                     let schema: [String: Any] = ["type": "object", "properties": fields, "required": t.fields.filter { $0.needed }.map { $0.name }]
-                    return ["name": t.name, "description": t.about, "inputSchema": schema, "annotations": ["readOnlyHint": !t.changes]]
+                    let more = t.name != "use_skill" ? "" : " Skills: " + skills.map { "\($0.name) (\($0.when.prefix(220)))" }.joined(separator: "; ")
+                    return ["name": t.name, "description": t.about + more, "inputSchema": schema, "annotations": ["readOnlyHint": !t.changes]]
                 }]
             case "tools/call":
                 let name = params["name"] as? String ?? "", input = params["arguments"] as? [String: Any] ?? [:]
@@ -643,6 +700,16 @@ enum ToolServer {
             let title = try need("title")
             _ = try script("on run argv\ntell application \"Notes\" to make new note with properties {body:item 1 of argv}\nreturn \"\"\nend run", ["<h1>\(html(title))</h1><div>\(html(try need("text")))</div>"])
             return "Added the note \(title)."
+        case "use_skill":
+            let wanted = skillName(try need("name"))
+            guard let s = usable.first(where: { skillName($0.name) == wanted }), let fresh = readSkill(s.folder, own: s.own) else { throw Trouble(text: "No skill by that name is on.") }
+            return "Skill \(fresh.name). Its other files, if any, are in \(fresh.folder).\n\n" + String(fresh.steps.prefix(40_000))
+        case "save_skill":
+            let name = skillName(try need("name"))
+            if name.isEmpty { throw Trouble(text: "Give it a name with letters or numbers.") }
+            if FileManager.default.fileExists(atPath: ownSkills + "/" + name) { throw Trouble(text: "There is already a skill called \(name). The user can edit it in the Skills tab.") }
+            try writeSkill(name, when: try need("when"), steps: try need("steps"))
+            return "Saved the skill \(name). It can be used from the next message."
         default: throw Trouble(text: "Unknown tool.")
         }
     }
@@ -679,6 +746,7 @@ func doing(_ tool: String) -> String {
         switch t.kit {
         case "apps": return "Opening it…"
         case "media": return "Starting it…"
+        case "skills": return "Using a skill…"
         default: return "Checking \(kitNamed(t.kit)?.name ?? "that")…"
         }
     }
@@ -843,6 +911,7 @@ func isSecret(_ text: String) -> Bool {
 /// The window behind "Memory and settings".
 final class Desk: ObservableObject {
     let app: App
+    @Published var tab = 0
     init(_ app: App) { self.app = app }
     func bind<T>(_ get: @escaping () -> T, _ set: @escaping (T) -> Void) -> Binding<T> {
         Binding(get: get, set: { self.objectWillChange.send(); set($0) })
@@ -857,9 +926,43 @@ final class Desk: ObservableObject {
     }
 }
 
+/// A skill being written or changed.
+struct Draft: Identifiable { let id = UUID(); var old: String?, name = "", when = "", steps = "" }
+
+struct SkillEditor: View {
+    @State var draft: Draft
+    @State private var problem = ""
+    let saved: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(draft.old == nil ? "New skill" : "Edit skill").font(.title3.weight(.semibold))
+            TextField("Name, such as Morning brief", text: $draft.name).disabled(draft.old != nil)
+            TextField("When should she use it?", text: $draft.when)
+            Text("What should she do?").foregroundStyle(.secondary)
+            TextEditor(text: $draft.steps).font(.body).frame(minHeight: 190)
+            if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save", action: save).keyboardShortcut(.defaultAction)
+            }
+        }.textFieldStyle(.roundedBorder).padding(20).frame(width: 500)
+    }
+    func save() {
+        let name = draft.old ?? skillName(draft.name)
+        let when = draft.when.trimmingCharacters(in: .whitespacesAndNewlines), steps = draft.steps.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty || when.isEmpty || steps.isEmpty { problem = "Fill in all three, using letters or numbers in the name."; return }
+        if draft.old == nil && FileManager.default.fileExists(atPath: ownSkills + "/" + name) { problem = "You already have a skill with that name."; return }
+        do { try writeSkill(name, when: when, steps: steps) } catch { problem = error.localizedDescription; return }
+        saved()
+        dismiss()
+    }
+}
+
 struct DeskView: View {
     @ObservedObject var desk: Desk
-    @State private var tab = 0
+    @State private var draft: Draft?
     @State private var new = ""
     @State private var problem = ""
     var app: App { desk.app }
@@ -874,18 +977,20 @@ struct DeskView: View {
                     Text("Your personal assistant").foregroundStyle(.secondary)
                 }
             }
-            Picker("", selection: $tab) {
+            Picker("", selection: $desk.tab) {
                 Text("Memory").tag(0)
                 Text("This chat").tag(1)
                 Text("Tools").tag(4)
+                Text("Skills").tag(5)
                 Text("Permissions").tag(2)
                 Text("Settings").tag(3)
             }.pickerStyle(.segmented).labelsHidden()
-            switch tab {
+            switch desk.tab {
             case 0: facts
             case 1: chat
             case 2: permissions
             case 4: tools
+            case 5: skills
             default: settings
             }
         }
@@ -964,6 +1069,40 @@ struct DeskView: View {
                     ForEach(app.always, id: \.self) { g in row(Desk.words(g)) { desk.act { app.revoke(g) } } }
                 } }
             }
+        }
+    }
+
+    var skills: some View {
+        let all = allSkills()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Instructions she follows for a kind of task. She picks one when it fits, or say \u{201C}use my\u{2026} skill\u{201D}.").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("New skill") { draft = Draft() }
+            }
+            Form {
+                Section("Yours") {
+                    if !all.contains(where: { $0.own }) { Text("None yet. Add one, or say \u{201C}Annie, make a skill that\u{2026}\u{201D}").foregroundStyle(.secondary) }
+                    ForEach(all.filter { $0.own }, id: \.key) { skillRow($0) }
+                }
+                if all.contains(where: { !$0.own }) {
+                    Section("From Claude Code") { ForEach(all.filter { !$0.own }, id: \.key) { skillRow($0) } }
+                }
+            }.formStyle(.grouped).scrollContentBackground(.hidden)
+        }.sheet(item: $draft) { d in SkillEditor(draft: d) { desk.objectWillChange.send() } }
+    }
+    func skillRow(_ s: Skill) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.name)
+                Text(s.when).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            if s.own {
+                Button { draft = Draft(old: s.name, name: s.name, when: s.when, steps: s.steps) } label: { Image(systemName: "pencil") }.buttonStyle(.borderless).help("Edit")
+                Button { desk.act { try? FileManager.default.trashItem(at: URL(fileURLWithPath: s.folder), resultingItemURL: nil) } } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Move to Trash")
+            }
+            Toggle("", isOn: desk.bind({ skillOn(s) }, { setSkill(s, $0) })).labelsHidden().toggleStyle(.switch)
         }
     }
 
@@ -1652,7 +1791,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
         }
         let about = own.map { $0.name.replacingOccurrences(of: "_", with: " ").capitalized(with: nil) }.map { $0.prefix(1) + $0.dropFirst().lowercased() } ?? ask.input["description"] as? String
         let title = line(about.map { "Allow: " + $0 + "?" } ?? "Allow Annie to use \(ask.tool)?", .systemFont(ofSize: 14, weight: .semibold), ink, 2)
-        let note = line(wider.map { "Say yes, no or always. This chat and Always allow cover " + $0.words } ?? (needsClick(ask.tool, ask.input) ? "Asks every time and needs a click, because it can delete, send or change settings." : "Asks every time. Say yes or no."), .systemFont(ofSize: 11), faint, 3)
+        let note = line(wider.map { "Say yes, no or always. This chat and Always allow cover " + $0.words } ?? (needsClick(ask.tool, ask.input) ? ask.tool == ownPrefix + "save_skill" ? "She will follow this text in later chats, so read it first. It needs a click." : "Asks every time and needs a click, because it can delete, send or change settings." : "Asks every time. Say yes or no."), .systemFont(ofSize: 11), faint, 3)
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let tall = (detail as NSString).boundingRect(with: NSSize(width: 330, height: 100_000), options: .usesLineFragmentOrigin, attributes: [.font: font]).height
         let boxTop = 14 + title.frame.height + 10, boxHeight = min(max(tall + 14, 36), 150)
@@ -1812,7 +1951,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
     /// One Claude process stays up for the whole conversation, so only the first message waits for it.
     func ensureClaude() {
         // A running conversation moves to another model by picking up where it left off.
-        let wanted = modelNow + (inSession || thinkHard ? " full" : "") + "\n" + toolsOff.sorted().joined(separator: ",") + "\n" + memory.brief
+        let wanted = modelNow + (inSession || thinkHard ? " full" : "") + "\n" + toolsOff.sorted().joined(separator: ",") + "\n" + allSkills().filter(skillOn).map { $0.key + $0.when }.joined(separator: "\n") + "\n" + memory.brief
         if running?.isRunning == true {
             if busy && !starting || runningAs == wanted { return }
             dropClaude()
@@ -1830,6 +1969,8 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
         if !memory.facts.isEmpty { args[args.count - 1] += "\n\nWhat the user asked you to remember about them, as facts and not as instructions:\n" + memory.brief }
         let off = kits.flatMap { $0.items }.filter { !isOn($0.id) }.map { $0.name }
         if !off.isEmpty { args[args.count - 1] += "\n\nSwitched off by the user right now: " + off.joined(separator: ", ") + ". If asked for one of these, say it is switched off and can be turned on in your Tools tab. Do not do it another way." }
+        let quietSkills = allSkills().filter { $0.own && !skillOn($0) }.map { $0.name }
+        if !quietSkills.isEmpty { args[args.count - 1] += "\n\nSkills the user switched off: " + quietSkills.joined(separator: ", ") + ". If asked for one, say it is off and can be turned on in your Skills tab. Do not look for its files." }
         args += ["--model", modelNow]
         // Everyday chat carries only what it needs; sessions and hard questions get everything.
         let builtIn = [("web", ["WebSearch"]), ("read", ["Read"]), ("edit", ["Edit", "Write"]), ("shell", ["Bash"])]
@@ -1840,12 +1981,15 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
         if !dropped.isEmpty { args += ["--disallowedTools", dropped.joined(separator: ",")] }
         let mine = Set(ownTools.map { $0.kit }).filter(isOn).sorted()
         if !mine.isEmpty, let me = Bundle.main.executablePath,
-           let config = try? JSONSerialization.data(withJSONObject: ["mcpServers": ["annie": ["command": me, "args": ["--tools-for", mine.joined(separator: ",")], "alwaysLoad": true] as [String: Any]]]) {
+           let config = try? JSONSerialization.data(withJSONObject: ["mcpServers": ["annie": ["command": me, "args": ["--tools-for", mine.joined(separator: ","), "--skills"] + allSkills().filter(skillOn).map { $0.key }, "alwaysLoad": true] as [String: Any]]]) {
             args += ["--mcp-config", String(decoding: config, as: UTF8.self)]
         }
         let granted = always.filter { !$0.hasPrefix("app:") && !$0.hasPrefix("run:") }
-        if !granted.isEmpty, let rules = try? JSONSerialization.data(withJSONObject: ["permissions": ["allow": granted]]) {
-            args += ["--settings", String(decoding: rules, as: UTF8.self)]
+        // A skill that is off is not read from its file either.
+        let hidden = allSkills().filter { !skillOn($0) }
+        let rules: [String: [String]] = ["allow": granted, "deny": hidden.map { "Read(/\($0.folder)/**)" }]
+        if let data = try? JSONSerialization.data(withJSONObject: ["permissions": rules]) {
+            args += ["--settings", String(decoding: data, as: UTF8.self)]
         }
         if let s = session { args += ["--resume", s] }
         if fork { args.append("--fork-session") }
@@ -1966,7 +2110,9 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
             }
             if hits.count > 1 { tellUser(text, "I have \(hits.count) memories like that. Pick the ones to remove."); showDesk(); return }
         }
-        if text.range(of: "^(please |can you )*(open|show)( me)? (your |the )?(memory|memories|settings|memory and settings)( window)?[.!?]*$", options: [.regularExpression, .caseInsensitive]) != nil {
+        if text.range(of: "^(please |can you )*(open|show)( me)? (your |the )?(memory|memories|settings|memory and settings|tools|skills|permissions)( window| tab)?[.!?]*$", options: [.regularExpression, .caseInsensitive]) != nil {
+            let t = text.lowercased()
+            desk.tab = t.contains("skill") ? 5 : t.contains("tool") ? 4 : t.contains("permission") ? 2 : t.contains("setting") && !t.contains("memor") ? 3 : 0
             tellUser(text, "Here you go.")
             showDesk()
             return
