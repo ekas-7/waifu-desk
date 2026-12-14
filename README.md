@@ -1,4 +1,4 @@
-# Waifu Assistant
+# Waifu Desk
 
 A voice assistant for macOS that lives on your desktop as an anime character, with Claude Code as its brain.
 The app is called Annie, and she can look like Annie, Hinata, Shinobu, Yor, Maki or Mitsuri, each answering to
