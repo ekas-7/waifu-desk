@@ -4,7 +4,9 @@ A personal desktop and Claude Code companion for macOS.
 
 - `mod/`: Claude Code mod that shows her in a pane.
 - `desktop/`: floating app with voice chat, Allow/Deny cards, Spotify commands and session picking.
-- `sprites/`: the frames and the sprite sheet.
+- `sprites/`: the frames and sprite sheets, with extra outfits in `sprites/outfits/`.
+- `docs/SPRITE_SHEET.md`: the prompt for drawing a new character or outfit, and how to add it.
+- `tools/cut_sheet.py`: cuts a sheet into frames.
 
 ## What she can do
 
@@ -31,6 +33,8 @@ things whose own switch is off, so switch it off too for a strict limit.
 Skills are instructions for a kind of task. Say "make a skill called..." or use New skill in the Skills tab; they
 are saved as `~/.claude/annie-desktop/skills/<name>/SKILL.md`. Skills in `~/.claude/skills` are listed too and stay
 off until switched on. Only names and descriptions are sent with each chat, and the steps load when one is used.
+
+Change her outfit in the Settings tab, under Outfit in her right-click menu, or by saying "wear the dress".
 
 Change her voice in that window, or with the `ANNIE_VOICE` default in `desktop/voice.py`, such as `af_bella` or `bf_emma`.
 

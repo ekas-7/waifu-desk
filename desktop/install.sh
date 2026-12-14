@@ -16,6 +16,10 @@ codesign -s "${ID:--}" --force "$APP"
 for f in ../sprites/*.webp; do
   [ -e "$HOME/.claude/waifu-sprites/$(basename "$f")" ] || cp "$f" "$HOME/.claude/waifu-sprites/"
 done
+for d in ../sprites/outfits/*/; do
+  o="$HOME/.claude/waifu-sprites/outfits/$(basename "$d")"
+  [ -e "$o" ] || { mkdir -p "$o"; cp "$d"*.webp "$o/"; }
+done
 [ -e "$DATA/music.json" ] || printf '{\n  "artist name": "spotify:artist:ID"\n}\n' > "$DATA/music.json"
 # Her voice: Kokoro on the GPU (Apple silicon, about 1.3 GB). Without uv she uses the Mac's own voice.
 if command -v uv >/dev/null; then
