@@ -15,9 +15,13 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>To play and pause music in Spotify when you ask.</string>
+	<string>To control music and work with Notes and other apps when you ask.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>To read your calendar and add events when you ask.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>So you can talk to Annie.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>To read, add and complete reminders when you ask.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>To turn what you say into a message for Claude.</string>
 </dict>

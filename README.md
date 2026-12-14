@@ -23,6 +23,11 @@ Say "remember that..." or "forget..." for long-term memory, and "open your setti
 memory, current chat, permissions, model and voice. Memories are kept in `~/.claude/annie-desktop/memory.json`
 on the Mac and sent to Claude with each chat.
 
+The Tools tab switches each ability on or off, and sets reminders, calendar, notes and file edits to Ask or
+Always allow. Those run as named tools served by the app itself (`Annie --tools-for`), not as scripts. Reading
+reminders, calendar and notes does not ask, and what she reads goes to Claude. The command line can reach some
+things whose own switch is off, so switch it off too for a strict limit.
+
 Change her voice in that window, or with the `ANNIE_VOICE` default in `desktop/voice.py`, such as `af_bella` or `bf_emma`.
 
 ## Install
