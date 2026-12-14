@@ -1,6 +1,7 @@
-# Annie companion (private)
+# Anime companion (private)
 
-A personal desktop and Claude Code companion for macOS.
+A personal desktop and Claude Code companion for macOS. The app is called Annie, and she can look like any of
+these characters, each answering to their own name: Annie, Hinata, Shinobu, Yor, Maki and Mitsuri.
 
 - `mod/`: Claude Code mod that shows her in a pane.
 - `desktop/`: floating app with voice chat, Allow/Deny cards, Spotify commands and session picking.
