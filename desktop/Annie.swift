@@ -978,6 +978,24 @@ struct SkillEditor: View {
     }
 }
 
+/// How much of the plan is used, as Claude Code reports it. Asking costs no tokens.
+struct Usage {
+    struct Limit { let name: String, percent: Double, resets: Date? }
+    var limits: [Limit] = []
+
+    init(_ answer: [String: Any]) {
+        let all = answer["rate_limits"] as? [String: Any] ?? [:]
+        for (key, name) in [("five_hour", "Five hour limit"), ("seven_day", "Weekly limit"), ("seven_day_opus", "Weekly Opus limit"), ("seven_day_sonnet", "Weekly Sonnet limit")] {
+            guard let l = all[key] as? [String: Any], let used = (l["utilization"] as? NSNumber)?.doubleValue else { continue }
+            let at = (l["resets_at"] as? String)?.replacingOccurrences(of: "\\.[0-9]+", with: "", options: .regularExpression)
+            limits.append(Limit(name: name, percent: used, resets: at.flatMap { ISO8601DateFormatter().date(from: $0) }))
+        }
+    }
+    var spoken: String {
+        limits.isEmpty ? "I can't get your plan usage right now." : "Used so far: " + limits.map { "\(Int($0.percent.rounded())) percent of your \($0.name.lowercased())" }.joined(separator: ", ") + "."
+    }
+}
+
 struct DeskView: View {
     @ObservedObject var desk: Desk
     @State private var draft: Draft?
@@ -1007,6 +1025,7 @@ struct DeskView: View {
                 Text("Skills").tag(5)
                 Text("Permissions").tag(2)
                 Text("Settings").tag(3)
+                Text("Usage").tag(6)
             }.pickerStyle(.segmented).labelsHidden()
             switch desk.tab {
             case 0: facts
@@ -1014,6 +1033,7 @@ struct DeskView: View {
             case 2: permissions
             case 4: tools
             case 5: skills
+            case 6: usage
             default: settings
             }
         }
@@ -1184,6 +1204,44 @@ struct DeskView: View {
         }
     }
 
+    /// Text that goes to Claude with a chat, with a rough token count: about four characters each.
+    var carried: [(name: String, tokens: Int)] {
+        let project = app.folder.replacingOccurrences(of: "[^A-Za-z0-9]", with: "-", options: .regularExpression)
+        let files = [("Your CLAUDE.md", home + "/.claude/CLAUDE.md"), ("Folder CLAUDE.md", app.folder + "/CLAUDE.md"),
+                     ("Claude's memory index", home + "/.claude/projects/" + project + "/memory/MEMORY.md")]
+        let read = files.compactMap { f in (try? String(contentsOfFile: f.1, encoding: .utf8)).map { (name: f.0, tokens: $0.count / 4) } }
+        return [(name: "\(herName)'s instructions and your memories", tokens: app.briefing.count / 4)] + read
+    }
+    var usage: some View {
+        Form {
+            Section("Your plan") {
+                if let u = app.planUsage, !u.limits.isEmpty {
+                    ForEach(u.limits, id: \.name) { l in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack { Text(l.name); Spacer(); Text("\(Int(l.percent.rounded()))%").monospacedDigit() }
+                            ProgressView(value: min(max(l.percent, 0), 100), total: 100)
+                            if let at = l.resets { Text("Resets " + spelled(at)).font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                } else {
+                    Text(app.planUsage == nil ? "Checking\u{2026}" : "Plan usage isn't available.").foregroundStyle(.secondary)
+                }
+                Button("Refresh") { app.refreshUsage() }
+            }
+            if let t = app.lastTokens {
+                Section("Last reply") {
+                    LabeledContent("New input", value: t.input.formatted())
+                    LabeledContent("Reused from cache", value: t.cached.formatted())
+                    LabeledContent("Output", value: t.output.formatted())
+                }
+            }
+            Section("Sent with your chats (rough tokens)") {
+                ForEach(carried, id: \.name) { c in LabeledContent(c.name, value: c.tokens.formatted()) }
+            }
+        }.formStyle(.grouped).scrollContentBackground(.hidden)
+            .onAppear { app.refreshUsage() }
+    }
+
     var settings: some View {
         Form {
             let looks = allLooks(), now = app.look
@@ -1292,6 +1350,8 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
     var folder = base, fork = false, running: Process?, pipe: FileHandle?
     var brief = false, unsaid = "", saidSome = false, files: [String] = [], timers: [Timer] = []
     var pasteText: NSTextView?
+    var planUsage: Usage?, usageQuestion: String?
+    var lastTokens: (input: Int, cached: Int, output: Int)?
     var approval: KeyPanel?, waiting: [(id: String, tool: String, input: [String: Any], rules: [[String: Any]])] = []
     let sessions = NSMenu()
     var sprite: KeyPanel!, chat: KeyPanel!, bubble: KeyPanel!
@@ -2016,6 +2076,10 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
         voice.remark("I need your permission" + purpose + how)
     }
 
+    func refreshUsage() {
+        ensureClaude()
+        write(["type": "control_request", "request_id": "usage", "request": ["subtype": "get_usage"]])
+    }
     /// A box to paste into, shown where the permission card would be.
     func pasteCard(_ what: String) {
         let title = label("\(herName) asks you to paste", .systemFont(ofSize: 14, weight: .semibold), ink, width: 344)
@@ -2271,6 +2335,11 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
     func receive(_ j: [String: Any], _ bin: String) {
         let type = j["type"] as? String
         if type == "result" { finish(j, bin) }
+        else if type == "control_response", let r = j["response"] as? [String: Any], r["request_id"] as? String == "usage" {
+            planUsage = Usage(r["response"] as? [String: Any] ?? [:])
+            desk.objectWillChange.send()
+            if let said = usageQuestion, let u = planUsage { usageQuestion = nil; tellUser(said, u.spoken) }
+        }
         else if type == "control_request", let id = j["request_id"] as? String,
                 let r = j["request"] as? [String: Any], r["subtype"] as? String == "can_use_tool" {
             if let tool = r["tool_name"] as? String, let input = r["input"] as? [String: Any] {
@@ -2332,6 +2401,11 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
         var text = said
         if let r = said.range(of: "^\\s*(hey |hi |ok |okay )?(\(nameWords()))\\b[,.!]*\\s*", options: [.regularExpression, .caseInsensitive]),
            r.upperBound < said.endIndex { text = String(said[r.upperBound...]) }
+        if text.range(of: "^(please |can you )*((show|check)( me)?( my| the)?( claude| token)? usage|(what is|what's|what\u{2019}s) my( claude| token)? usage|how (much|many) (usage|tokens?)( do i have| have i)?( left| used)?)[.?!]*$", options: [.regularExpression, .caseInsensitive]) != nil {
+            usageQuestion = text
+            refreshUsage()
+            return
+        }
         if let wanted = modelWanted(text) { add(text, mine: true); use(model: wanted); return }
         if text.range(of: "\\b(what|which)\\b.*\\bmodel\\b.*\\b(you|your)\\b|\\byour (base )?model\\?*$", options: [.regularExpression, .caseInsensitive]) != nil {
             let reply = "My base model is \(model.prefix(1).uppercased() + model.dropFirst())."
@@ -2504,6 +2578,11 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuDel
             add("I'm not signed in yet. In Terminal, run:\n\"\(bin)\" auth login", mine: false)
             showChat()
             return
+        }
+        if let u = json?["usage"] as? [String: Any] {
+            func n(_ key: String) -> Int { (u[key] as? NSNumber)?.intValue ?? 0 }
+            lastTokens = (n("input_tokens") + n("cache_creation_input_tokens"), n("cache_read_input_tokens"), n("output_tokens"))
+            desk.objectWillChange.send()
         }
         let ok = json?["is_error"] as? Bool == false
         if ok {
