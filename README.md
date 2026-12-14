@@ -6,7 +6,19 @@ A personal desktop and Claude Code companion for macOS.
 - `desktop/`: floating app with voice chat, Allow/Deny cards, Spotify commands and session picking.
 - `sprites/`: the frames and the sprite sheet.
 
+## What she can do
+
+Voice and typed chat, a Kokoro voice, reminders, opening apps, Spotify, reading the screen when you
+mention it, files dropped on her, web search, and Claude's tools behind Allow/Deny cards.
+Say "Annie" and what you need: her name is recognised on the Mac, and no audio is sent anywhere.
+Safe actions such as opening apps, YouTube and Spotify run without asking. Other actions show a card you can
+answer by voice or click. Deleting, sending and similar commands always need a click.
+
+Change her voice with the `ANNIE_VOICE` default in `desktop/voice.py`, such as `af_bella` or `bf_emma`.
+
 ## Install
+
+Needs Apple's command line tools, Claude Code, and `uv` for the Kokoro voice.
 
     cp -R mod ~/.claude/skills/annie
     ./desktop/install.sh
